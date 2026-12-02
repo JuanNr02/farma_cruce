@@ -1,40 +1,25 @@
-name: Compilar FarmaCruce macOS
+﻿name: Compilar FarmaCruce macOS
 on:
-  workflow_dispatch: # Permite ejecutarlo manualmente con un botón
+  workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main ]
 
 jobs:
   build-mac:
     runs-on: macos-latest
     steps:
-      - name: Descargar código
-        uses: actions/checkout@v4
-
-      - name: Configurar Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Instalar Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Instalar PyInstaller
-        run: pip install pyinstaller
-
-      - name: Dar permisos y compilar Rust + App
-        run: |
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pip install pyinstaller
+      - run: |
           chmod +x scripts/build_rust.sh scripts/package_macos.sh
           ./scripts/build_rust.sh
           ./scripts/package_macos.sh
-
-      - name: Comprimir FarmaCruce.app
-        run: |
-          cd dist
-          zip -r FarmaCruce-macOS.zip FarmaCruce.app
-
-      - name: Subir instalador listo
-        uses: actions/upload-artifact@v4
+      - run: cd dist && zip -r FarmaCruce-macOS.zip FarmaCruce.app
+      - uses: actions/upload-artifact@v4
         with:
           name: FarmaCruce-macOS
           path: dist/FarmaCruce-macOS.zip
