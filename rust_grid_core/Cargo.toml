@@ -1,0 +1,23 @@
+[package]
+name = "rust_grid_core"
+version = "0.1.0"
+edition = "2021"
+description = "Núcleo nativo de FarmaCruce: grilla virtualizada, portapapeles TSV y normalización CUM"
+license = "MIT"
+
+[lib]
+name = "rust_grid_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# abi3-py39: una sola rueda sirve para Python 3.9+ (incluidas versiones futuras).
+pyo3 = { version = "0.23", features = ["abi3-py39"] }
+
+[features]
+default = ["pyo3/extension-module"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true
