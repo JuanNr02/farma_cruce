@@ -81,3 +81,39 @@ def test_resultados_resaltan_ganador_de_cada_metrica(app):
         assert m.data(m.index(0, cols.index(c)), Qt.ItemDataRole.BackgroundRole) == verde, c
     for c in ("A · UND", "B · PRES"):
         assert m.data(m.index(0, cols.index(c)), Qt.ItemDataRole.BackgroundRole) is None, c
+
+
+def test_modo_cotizacion_pestanas_y_recalculo_de_margenes(ventana):
+    from farmacruce.core import quote_engine as q
+    from tests import test_quote_engine as t
+
+    visibles = lambda: [ventana.tabs.tabText(i) for i in range(ventana.tabs.count())  # noqa: E731
+                        if ventana.tabs.isTabVisible(i)]
+    assert "Solicitud Cliente" not in visibles() and "Resultados" in visibles()
+    ventana.btn_modo_cotizacion.click()
+    assert visibles() == ["Solicitud Cliente", "Base Interna + Stock", "Cotizaciones Proveedores",
+                          "Cotización Cliente"]
+    assert ventana.btn_comparar.text() == "Generar Cotización"
+    assert ventana.base_panel.modelo.columnas[-3:] == list(t.COLS_STOCK)
+
+    panel = ventana.quote_panel
+    ventana._on_cotizacion(q.cruzar_solicitud(t.SOL, t.BASE, t.proveedores()))
+    assert panel.res is not None and panel.btn_exportar.isEnabled()
+    # Orden natural de la solicitud
+    assert panel.proxy.data(panel.proxy.index(0, 0)) == "1"
+    precio = lambda r: panel.res.tabla.iloc[r][q.COL_PRECIO_VENTA]  # noqa: E731
+    assert precio(0) == 117.65                       # 15 % por defecto
+    panel.btn_margen[0.20].click()
+    assert precio(0) == 125.0
+    # Margen por fila desde la tabla
+    m = panel.modelo
+    m.setData(m.index(0, m._j_margen), "10")
+    assert precio(0) == 111.11 and panel.res.config.margenes_fila == {0: 0.10}
+    m.setData(m.index(0, m._j_margen), "")           # vacío = margen por defecto
+    assert precio(0) == 125.0
+    # Fórmula markup
+    panel.cmb_formula.setCurrentIndex(panel.cmb_formula.findData(q.FORMULA_MARKUP))
+    assert precio(0) == 120.0 and "PVP +20% [C×(1+m)]" in panel.res.tabla.columns
+    # Volver a los modos de comparación oculta la cotización
+    ventana.btn_modo_completo.click()
+    assert "Cotización Cliente" not in visibles() and ventana.btn_comparar.text() == "Comparar Precios"

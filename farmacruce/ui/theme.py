@@ -30,6 +30,9 @@ class Paleta:
     accent_pressed: str
     win_bg: str      # verde esmeralda: celda ganadora de cada métrica
     win_text: str
+    warn: str        # ámbar: stock parcial
+    warn_bg: str
+    neg_bg: str      # rojo suave: sin stock / comprar
 
 
 CLARO = Paleta(
@@ -37,6 +40,7 @@ CLARO = Paleta(
     muted="#64748B", accent="#0D9488", accent_hover="#0F766E", accent_soft="#CCFBF1",
     accent_soft_text="#134E4A", pos="#15803D", neg="#B91C1C", header_bg="#F1F5F9",
     grid="#EEF2F6", alt="#FBFCFD", accent_pressed="#115E59", win_bg="#D1FAE5", win_text="#065F46",
+    warn="#92400E", warn_bg="#FEF3C7", neg_bg="#FEE2E2",
 )
 # En oscuro el verde/rojo del semáforo se aclaran para mantener contraste AA.
 OSCURO = Paleta(
@@ -44,6 +48,7 @@ OSCURO = Paleta(
     muted="#94A3B8", accent="#0D9488", accent_hover="#14B8A6", accent_soft="#134E4A",
     accent_soft_text="#CCFBF1", pos="#4ADE80", neg="#F87171", header_bg="#172033",
     grid="#273449", alt="#1B2537", accent_pressed="#0F766E", win_bg="#065F46", win_text="#D1FAE5",
+    warn="#FCD34D", warn_bg="#451A03", neg_bg="#450A0A",
 )
 
 _actual: Paleta = CLARO
@@ -122,13 +127,19 @@ def _qss(p: Paleta) -> str:
     QPushButton[variant="pill"]:checked:hover, QPushButton[variant="segment"]:checked:hover {{
         background: {p.accent_soft}; color: {p.accent_soft_text}; border-color: {p.accent}; }}
     QPushButton[segPos="left"] {{ border-top-left-radius: 5px; border-bottom-left-radius: 5px; }}
+    QPushButton[segPos="mid"] {{ border-left: none; }}
     QPushButton[segPos="right"] {{ border-top-right-radius: 5px; border-bottom-right-radius: 5px; border-left: none; }}
     QTabBar:focus, QTabBar::tab:focus {{ outline: none; }}
 
-    QLineEdit, QComboBox {{ background: {p.panel}; border: 1px solid {p.border}; border-radius: 5px;
-                            padding: 5px 8px; selection-background-color: {p.accent_soft};
-                            selection-color: {p.accent_soft_text}; }}
-    QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
+    QLineEdit, QComboBox, QDateEdit, QSpinBox, QDoubleSpinBox {{
+        background: {p.panel}; border: 1px solid {p.border}; border-radius: 5px; padding: 4px 8px;
+        selection-background-color: {p.accent_soft}; selection-color: {p.accent_soft_text}; }}
+    QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+        border-color: {p.accent}; }}
+    QLineEdit:disabled, QDoubleSpinBox:disabled {{ color: {p.muted}; background: {p.header_bg}; }}
+    QCheckBox {{ background: transparent; spacing: 6px; }}
+    QCheckBox:focus {{ outline: none; }}
+    QCalendarWidget QWidget {{ alternate-background-color: {p.header_bg}; }}
     QComboBox::drop-down {{ border: none; width: 18px; }}
     QComboBox QAbstractItemView {{ background: {p.panel}; border: 1px solid {p.border};
                                    selection-background-color: {p.accent_soft};
@@ -143,7 +154,7 @@ def _qss(p: Paleta) -> str:
     QTabBar::close-button {{ subcontrol-position: right; }}
 
     QTableView {{ background: {p.panel}; alternate-background-color: {p.alt}; gridline-color: {p.grid};
-                  border: 1px solid {p.border}; border-radius: 4px;
+                  border: 1px solid {p.border}; border-radius: 4px; outline: 0;
                   selection-background-color: {p.accent_soft}; selection-color: {p.accent_soft_text}; }}
     QTableView QLineEdit {{ border: 1px solid {p.accent}; border-radius: 0px; padding: 0 4px; }}
     QHeaderView::section {{ background: {p.header_bg}; color: {p.muted}; border: none;

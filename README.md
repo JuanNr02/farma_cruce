@@ -2,7 +2,8 @@
 
 Aplicación de escritorio (Windows / macOS) para cruzar catálogos, auditar precios y calcular
 rentabilidad entre la base de precios interna de una distribuidora farmacéutica y N cotizaciones
-de proveedores y laboratorios.
+de proveedores y laboratorios, y para **cotizar solicitudes de clientes** con stock por bodega,
+abastecimiento al mejor proveedor y precios de venta con margen.
 
 **Stack:** PySide6 (Qt 6) · núcleo nativo Rust (`pyo3` + `maturin`) · pandas · openpyxl · xlrd · rapidfuzz.
 
@@ -22,8 +23,9 @@ farma_cruce/
 │   │   ├── cum_cleaner.py         # Regla 1: CUM → XXXXX-XX
 │   │   ├── farma_dicts.py         # moléculas, dispositivos, sinónimos
 │   │   ├── farma_matcher.py       # EntidadesFarma + InventoryMatcher (botón IA)
-│   │   └── price_engine.py        # cruce estándar / IA, modos, cálculos financieros
-│   ├── io/excel_handler.py        # plantilla, lectura .xlsx/.xls/.xlsm/.csv, exportación
+│   │   ├── price_engine.py        # cruce estándar / IA, modos, cálculos financieros
+│   │   └── quote_engine.py        # cotización a clientes: stock, abastecimiento, márgenes
+│   ├── io/excel_handler.py        # plantillas, lectura .xlsx/.xls/.xlsm/.csv, exportaciones
 │   └── ui/                        # PySide6: tema, grilla Excel, paneles, resultados, hilos
 ├── tests/                         # pytest (núcleo, matcher, motor, Excel)
 └── scripts/                       # compilación Rust y empaquetado
@@ -81,6 +83,66 @@ cada métrica se resalta en verde esmeralda en pantalla y en el Excel. En el mod
 la unión de las opciones (sin duplicar ítems ya emparejados) o la Opción 1. Los precios vacíos o ≤ 0
 no compiten en su métrica: un proveedor que solo cotizó la presentación compite en `PRES` sin afectar
 el cálculo `UND`.
+
+## Cotización a Clientes
+
+Tercer modo de la barra superior. Pestañas: **Solicitud Cliente** (grilla `DESCRIPCION`, `CUM`,
+`INVIMA`, `CANTIDAD SOLICITADA`, `TIPO UNIDAD SOLICITADA`, más cliente, fecha, validez y empresa),
+**Base Interna + Stock**, **Cotizaciones Proveedores** y **Cotización Cliente** (vista interna).
+
+- **Base interna con stock:** `STOCK BODEGA A (EMPAQUE/CAJAS)`, `STOCK BODEGA B (DISPENSACIÓN/UNIDAD
+  MÍNIMA)` y `STOCK BODEGA C (ADICIONAL - OPCIONAL)`. Las bodegas nunca se suman. Si el archivo no
+  trae stock, se toma 0.
+- **Homologación:** «Generar Cotización» cruza por CUM normalizado y luego INVIMA exacto contra la base
+  y todos los proveedores. «Coincidencia IA / Molécula» agrega `InventoryMatcher` para lo que no
+  cruzó por código (mismas reglas clínicas que la comparación de precios).
+- **Disponibilidad:** una solicitud por *Unidad* se cubre con la Bodega B y una por *Presentación* con
+  la Bodega A. La Bodega C es informativa. Si el tipo viene vacío, se autodetecta: *Presentación* si
+  la descripción dice caja/empaque, si no *Unidad*. Estados: `DISPONIBLE_INTERNO`, `PARCIAL_INTERNO`
+  (con la cantidad a comprar) y `SIN_STOCK_COMPRAR`.
+- **Costo base:** con stock suficiente, el costo propio (o el mejor proveedor si es más barato y está
+  activo «Preferir proveedor más barato»). Con stock insuficiente, el mejor proveedor (precio > 0 más
+  bajo, evaluado por separado en UND y PRES). Si ningún proveedor lo ofrece, el costo propio, marcado
+  `COSTO PROPIO (sin proveedor)`.
+- **Precios:** escenarios 10 %, 15 % y 20 % con fórmula seleccionable y visible en el encabezado:
+  margen sobre venta `PVP = C/(1-m)` o markup `PVP = C×(1+m)`. El margen por defecto se elige con
+  10 % / 15 % / 20 % / Personalizado, y cada fila se puede ajustar con doble clic en `MARGEN ELEGIDO`.
+  Cambiar márgenes o fórmula recalcula al instante sin repetir el cruce.
+- **Salidas:** «Exportar Análisis Interno» (hoja *Análisis Interno y Compras* + *Parámetros*, con el
+  filtro activo) y «Exportar Cotización Cliente (.xlsx)»: documento comercial con encabezado, validez,
+  `Ítem`, `Descripción Producto`, `CUM`, `INVIMA`, `Cantidad`, `Precio Unitario Venta`, `Valor Total`
+  y `TOTAL COTIZACIÓN`, sin costos, márgenes, stock ni nombres de proveedores.
+
+## Importación con mapeo de columnas
+
+«Cargar archivo» en cualquier grilla (Solicitud, Base, Proveedores) abre una vista previa antes de
+importar:
+
+- **Hoja:** selector si el libro tiene varias. Se muestran las primeras filas con números de fila y
+  letras de columna. Las celdas combinadas se resuelven: cada celda cubierta toma el valor de la
+  esquina superior izquierda (.xlsx, .xls y .csv).
+- **Filas:** «Fila de encabezados» se autodetecta por sinónimos (0 = sin encabezado) e «Iniciar
+  importación desde fila» permite saltar títulos y subencabezados. También con clic derecho sobre
+  una fila: *Usar como encabezado* / *Iniciar datos desde aquí*.
+- **Columnas:** cada campo destino tiene un combo «Col B · [encabezado]» o «No incluir». Atajo:
+  active un campo y haga clic en el encabezado de la columna; se marca en esmeralda y pasa al
+  siguiente campo sin asignar. Una columna alimenta un solo campo.
+- «Importar Datos Mapeados» queda deshabilitado mientras falten campos obligatorios.
+
+## Navegación tipo Excel en las grillas
+
+En macOS, `Cmd` funciona igual que `Ctrl`.
+
+| Atajo | Acción |
+|---|---|
+| `Ctrl + Flechas` | Salta al borde del bloque con datos (o al extremo de la tabla) |
+| `Shift + Flechas` | Extiende la selección desde la celda ancla |
+| `Ctrl + Shift + Flechas` | Extiende la selección hasta el borde del bloque |
+| `Ctrl + Inicio` / `Ctrl + Fin` | Primera celda / última fila y columna con datos |
+| `Ctrl + Espacio` / `Shift + Espacio` | Selecciona la columna / la fila completa |
+| `Ctrl + A` | Rango con datos; una segunda vez, toda la grilla |
+| `Supr` / `Retroceso` | Limpia toda la selección (se deshace en un solo `Ctrl + Z`) |
+| `Shift + Clic` | Extiende la selección conservando la ancla |
 
 ## Empaquetado
 

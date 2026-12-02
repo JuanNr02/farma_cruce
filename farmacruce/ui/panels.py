@@ -1,16 +1,19 @@
-"""Paneles de trabajo: Base Interna, Cotizaciones (N opciones) y Resultados."""
+"""Paneles de trabajo: Solicitud Cliente, Base Interna, Cotizaciones (N opciones) y Resultados."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
+from datetime import datetime
+
+from PySide6.QtCore import QDate, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QTableView, QTabWidget, QVBoxLayout,
-    QWidget,
+    QAbstractItemView, QButtonGroup, QComboBox, QDateEdit, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QSpinBox, QTableView, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 
+from farmacruce.core.schema import C_CANT, COLUMNAS, COLUMNAS_BASE, COLUMNAS_CLIENTE
 from farmacruce.io import excel_handler
 from farmacruce.ui.grid import ExcelGridView, GridModel
 from farmacruce.ui.results_model import (
@@ -52,15 +55,15 @@ def _guardar_carpeta(ruta: str) -> None:
     QSettings().setValue("ultima_carpeta", str(Path(ruta).parent))
 
 
-def descargar_plantilla(parent: QWidget) -> None:
+def descargar_plantilla(parent: QWidget, columnas: list[str] | None = None,
+                        archivo: str = "Plantilla_Precios.xlsx", hoja: str = "Precios") -> None:
     ruta, _ = QFileDialog.getSaveFileName(
-        parent, "Guardar plantilla", str(Path(_ultima_carpeta()) / "Plantilla_Precios.xlsx"),
-        "Excel (*.xlsx)")
+        parent, "Guardar plantilla", str(Path(_ultima_carpeta()) / archivo), "Excel (*.xlsx)")
     if not ruta:
         return
     _guardar_carpeta(ruta)
     try:
-        excel_handler.generar_plantilla(ruta)
+        excel_handler.generar_plantilla(ruta, columnas, hoja)
     except OSError as e:
         QMessageBox.critical(parent, "Plantilla", f"No se pudo guardar la plantilla:\n{e}")
         return
@@ -72,13 +75,18 @@ class GridPanel(QWidget):
     """Barra de acciones + grilla editable + contador de filas."""
 
     cambiado = Signal()
+    COLUMNAS = COLUMNAS
+    PLANTILLA = ("Descargar Plantilla (.xlsx)", "Plantilla_Precios.xlsx", "Precios")
+    DESTINO = "la cotización del proveedor"
+    REQUERIDOS: set[str] = set()
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.modelo = GridModel()
+        self.modelo = GridModel(self.COLUMNAS)
         self.vista = ExcelGridView(self.modelo)
 
-        self.btn_plantilla = boton("Descargar Plantilla (.xlsx)", tip="Excel con los encabezados exactos A1:E1")
+        texto, self._archivo_plantilla, self._hoja_plantilla = self.PLANTILLA
+        self.btn_plantilla = boton(texto, tip="Excel con los encabezados exactos de esta grilla")
         self.btn_cargar = boton("Cargar Archivo", tip=".xlsx · .xls · .xlsm · .csv (separador ; o , autodetectado)")
         self.btn_fila = boton("+ Fila", "ghost", "Insertar fila debajo de la selección")
         self.btn_eliminar = boton("Eliminar filas", "ghost", "Eliminar las filas seleccionadas")
@@ -86,7 +94,8 @@ class GridPanel(QWidget):
         self.lbl_filas = etiqueta("0 filas", muted=True)
         self.lbl_filas.setObjectName("Badge")
 
-        self.btn_plantilla.clicked.connect(lambda: descargar_plantilla(self))
+        self.btn_plantilla.clicked.connect(
+            lambda: descargar_plantilla(self, self.modelo.columnas, self._archivo_plantilla, self._hoja_plantilla))
         self.btn_cargar.clicked.connect(self.cargar_archivo)
         self.btn_fila.clicked.connect(self._insertar_fila)
         self.btn_eliminar.clicked.connect(lambda: self.modelo.eliminar_filas(self.vista._filas_seleccionadas()))
@@ -139,22 +148,35 @@ class GridPanel(QWidget):
         if not ruta:
             return
         _guardar_carpeta(ruta)
-        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            df = excel_handler.leer_archivo(ruta)
-        except Exception as e:  # noqa: BLE001 - se informa al usuario
-            QGuiApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Cargar archivo", f"No se pudo leer el archivo:\n{e}")
+        df = self.importar_con_mapeo(ruta)
+        if df is None:
             return
-        QGuiApplication.restoreOverrideCursor()
-        if self.modelo.filas_con_datos() and df is not None:
+        if self.modelo.filas_con_datos():
             r = QMessageBox.question(
                 self, "Cargar archivo",
-                f"Se leyeron {len(df):,} filas. ¿Reemplazar el contenido actual de la grilla?".replace(",", "."))
+                f"Se importarán {len(df):,} filas. ¿Reemplazar el contenido actual de la grilla?".replace(",", "."))
             if r != QMessageBox.StandardButton.Yes:
                 return
         self.modelo.cargar_dataframe(df)
         self.archivo_cargado(Path(ruta))
+
+    def importar_con_mapeo(self, ruta: str):
+        """Abre el archivo y muestra el diálogo de previsualización y mapeo.
+        Devuelve el DataFrame alineado a las columnas de la grilla, o None."""
+        from farmacruce.ui.import_mapper_dialog import ImportMapperDialog
+
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            libro = excel_handler.LibroCrudo(ruta)
+        except Exception as e:  # noqa: BLE001 - se informa al usuario
+            QGuiApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Cargar archivo", f"No se pudo leer el archivo:\n{e}")
+            return None
+        QGuiApplication.restoreOverrideCursor()
+        dlg = ImportMapperDialog(libro, self.modelo.columnas, self.DESTINO, self.REQUERIDOS, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.resultado()
 
     def archivo_cargado(self, ruta: Path) -> None:  # para sobrescribir
         pass
@@ -165,6 +187,13 @@ class GridPanel(QWidget):
 
 # =========================================================================== #
 class BasePanel(GridPanel):
+    """Mi catálogo: precios propios + existencias por bodega (A cajas, B unidades, C adicional).
+    Si el archivo no trae columnas de stock, quedan vacías y el motor las toma como 0."""
+
+    COLUMNAS = COLUMNAS_BASE
+    PLANTILLA = ("Descargar Plantilla (.xlsx)", "Plantilla_Base_Interna.xlsx", "Base Interna")
+    DESTINO = "la Base Interna"
+
     def __init__(self, parent=None):
         super().__init__(parent)
         lay = QVBoxLayout(self)
@@ -181,8 +210,83 @@ class BasePanel(GridPanel):
         lay.addLayout(self._barra_acciones())
         lay.addWidget(self.vista, 1)
 
-    def set_requerida(self, requerida: bool) -> None:
-        self.banner.setVisible(not requerida)
+    def set_requerida(self, requerida: bool, mensaje: str | None = None) -> None:
+        if mensaje:
+            self.banner.setText(mensaje)
+        self.banner.setVisible(not requerida or bool(mensaje))
+
+
+# =========================================================================== #
+class SolicitudPanel(GridPanel):
+    """Solicitud de cotización del cliente + datos de cabecera (cliente, fecha, validez)."""
+
+    COLUMNAS = COLUMNAS_CLIENTE
+    PLANTILLA = ("Descargar Plantilla Cliente", "Plantilla_Solicitud_Cliente.xlsx", "Solicitud")
+    DESTINO = "la Solicitud del Cliente"
+    REQUERIDOS = {C_CANT}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(*MARGENES_PANEL)
+        lay.setSpacing(8)
+
+        cab = QHBoxLayout()
+        cab.setSpacing(8)
+        cab.addWidget(etiqueta("Solicitud del Cliente", nombre="SectionTitle"))
+        cab.addSpacing(8)
+        cab.addWidget(etiqueta("Cliente / Institución", muted=True))
+        self.txt_cliente = QLineEdit()
+        self.txt_cliente.setPlaceholderText("Nombre del cliente o institución (ej. Hospital San Rafael)")
+        self.txt_cliente.setMinimumWidth(200)
+        self.txt_cliente.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        cab.addWidget(self.txt_cliente, 1)
+        lay.addLayout(cab)
+
+        cab = QHBoxLayout()
+        cab.setSpacing(8)
+        cab.addWidget(etiqueta("Fecha", muted=True))
+        self.fecha_edit = QDateEdit(QDate.currentDate())
+        self.fecha_edit.setCalendarPopup(True)
+        self.fecha_edit.setDisplayFormat("dd/MM/yyyy")
+        cab.addWidget(self.fecha_edit)
+        cab.addWidget(etiqueta("Validez", muted=True))
+        self.spin_validez = QSpinBox()
+        self.spin_validez.setRange(1, 365)
+        self.spin_validez.setValue(int(QSettings().value("cotizacion/validez", 30)))
+        self.spin_validez.setSuffix(" días")
+        self.spin_validez.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.spin_validez.valueChanged.connect(lambda v: QSettings().setValue("cotizacion/validez", v))
+        cab.addWidget(self.spin_validez)
+        cab.addWidget(etiqueta("Mi empresa", muted=True))
+        self.txt_empresa = QLineEdit(str(QSettings().value("cotizacion/empresa", "")))
+        self.txt_empresa.setPlaceholderText("Encabezado de la cotización (opcional)")
+        self.txt_empresa.setMinimumWidth(140)
+        self.txt_empresa.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.txt_empresa.textChanged.connect(lambda t: QSettings().setValue("cotizacion/empresa", t))
+        cab.addWidget(self.txt_empresa, 1)
+        lay.addLayout(cab)
+        nota = etiqueta(
+            "CANTIDAD SOLICITADA es obligatoria · TIPO UNIDAD: «Unidad» se cubre con la Bodega B, "
+            "«Presentación» con la Bodega A; vacío = autodetección por la descripción.", muted=True)
+        nota.setWordWrap(True)
+        nota.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        lay.addWidget(nota)
+        lay.addLayout(self._barra_acciones())
+        lay.addWidget(self.vista, 1)
+
+    def cliente(self) -> str:
+        return self.txt_cliente.text().strip()
+
+    def empresa(self) -> str:
+        return self.txt_empresa.text().strip()
+
+    def fecha(self) -> datetime:
+        d = self.fecha_edit.date()
+        return datetime(d.year(), d.month(), d.day())
+
+    def validez(self) -> int:
+        return self.spin_validez.value()
 
 
 # =========================================================================== #
@@ -289,7 +393,9 @@ class QuotesPanel(QWidget):
 
 
 # =========================================================================== #
-class _Kpi(QFrame):
+class Kpi(QFrame):
+    """Tarjeta de indicador (título + valor)."""
+
     def __init__(self, titulo: str, parent=None):
         super().__init__(parent)
         self.setProperty("card", True)
@@ -331,12 +437,12 @@ class ResultsPanel(QWidget):
 
         kpis = QHBoxLayout()
         kpis.setSpacing(8)
-        self.k_items = _Kpi("Ítems")
-        self.k_con = _Kpi("Con coincidencia")
-        self.k_ia = _Kpi("IA / Molécula")
-        self.k_sin = _Kpi("Sin coincidencia")
-        self.k_ahorro_und = _Kpi("Ahorro potencial UND")
-        self.k_ahorro_pres = _Kpi("Ahorro potencial PRES")
+        self.k_items = Kpi("Ítems")
+        self.k_con = Kpi("Con coincidencia")
+        self.k_ia = Kpi("IA / Molécula")
+        self.k_sin = Kpi("Sin coincidencia")
+        self.k_ahorro_und = Kpi("Ahorro potencial UND")
+        self.k_ahorro_pres = Kpi("Ahorro potencial PRES")
         for k in (self.k_items, self.k_con, self.k_ia, self.k_sin, self.k_ahorro_und, self.k_ahorro_pres):
             kpis.addWidget(k, 1)
         lay.addLayout(kpis)

@@ -124,13 +124,19 @@ class ResultadoCruce:
     duracion: float = 0.0
 
 
-def preparar_catalogo(df: pd.DataFrame | None) -> pd.DataFrame:
-    """Columnas estándar + CUM/INVIMA normalizados + precios numéricos."""
-    df = pd.DataFrame(columns=COLUMNAS) if df is None else df.copy()
-    for c in COLUMNAS:
+def preparar_catalogo(df: pd.DataFrame | None, extras: list[str] | tuple[str, ...] = ()) -> pd.DataFrame:
+    """Columnas estándar + CUM/INVIMA normalizados + precios numéricos.
+
+    ``extras``: columnas adicionales que se conservan tal cual (p. ej. el stock
+    por bodega de la base interna); si faltan se crean vacías. Las filas sin
+    descripción, CUM ni INVIMA se descartan (la función es idempotente).
+    """
+    columnas = COLUMNAS + [c for c in extras if c not in COLUMNAS]
+    df = pd.DataFrame(columns=columnas) if df is None else df.copy()
+    for c in columnas:
         if c not in df.columns:
             df[c] = ""
-    df = df[COLUMNAS].copy()
+    df = df[columnas].copy()
     for c in (DESC, CUM, INVIMA):
         df[c] = [native.as_text(v) for v in df[c]]
     df["_PUND"] = np.array([np.nan if v is None else v for v in native.parse_number_batch(df[P_UND])], dtype=float)
@@ -299,6 +305,11 @@ class MotorCruce:
                 if progreso and (hechos % 25 == 0 or hechos == total):
                     progreso(hechos, total)
         self._ia = True
+
+    def coincidencias(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(índice de fila en cada opción o -1, método, score IA) por fila del pivote.
+        Matrices de forma (filas del pivote, opciones); copias de solo lectura."""
+        return self._idx.copy(), self._met.copy(), self._score.copy()
 
     # ---------------------------------------------------------- resultado
     def _filas_visibles(self) -> np.ndarray:
