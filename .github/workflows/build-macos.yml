@@ -4,6 +4,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: write
+
 jobs:
   build-mac:
     runs-on: macos-latest
@@ -14,12 +17,30 @@ jobs:
           python-version: '3.11'
       - uses: dtolnay/rust-toolchain@stable
       - run: pip install pyinstaller
-      - run: |
+      - name: Compilar Rust y empaquetar .app
+        run: |
           chmod +x scripts/build_rust.sh scripts/package_macos.sh
           ./scripts/build_rust.sh
           ./scripts/package_macos.sh
-      - run: cd dist && zip -r FarmaCruce-macOS.zip FarmaCruce.app
-      - uses: actions/upload-artifact@v4
+      - name: Prueba real de arranque en macOS
+        run: |
+          dist/FarmaCruce.app/Contents/MacOS/FarmaCruce &
+          APP_PID=$!
+          sleep 5
+          if kill -0 $APP_PID 2>/dev/null; then
+            echo "EXITO: FarmaCruce.app abrio correctamente en macOS"
+            kill $APP_PID
+          else
+            echo "ERROR: La app fallo al arrancar"
+            exit 1
+          fi
+      - name: Comprimir manteniendo enlaces simbolicos de macOS
+        run: |
+          cd dist
+          zip -ry FarmaCruce-macOS.zip FarmaCruce.app
+      - name: Publicar en GitHub Releases automaticamente
+        uses: softprops/action-gh-release@v2
         with:
-          name: FarmaCruce-macOS
-          path: dist/FarmaCruce-macOS.zip
+          tag_name: v1.0.0
+          name: FarmaCruce v1.0.0 (macOS Apple Silicon)
+          files: dist/FarmaCruce-macOS.zip
