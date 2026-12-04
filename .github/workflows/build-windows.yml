@@ -1,0 +1,45 @@
+﻿name: Compilar FarmaCruce Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - name: Compilar Rust y empaquetar .exe
+        shell: pwsh
+        run: |
+          .\scripts\build_rust.ps1
+          .\scripts\package_windows.ps1
+      - name: Prueba real de arranque en Windows
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath "dist\FarmaCruce\FarmaCruce.exe" -PassThru
+          Start-Sleep -Seconds 5
+          if (-not $proc.HasExited) {
+            Write-Host "EXITO: FarmaCruce.exe abrio correctamente en Windows"
+            Stop-Process -Id $proc.Id -Force
+          } else {
+            Write-Error "ERROR: La app fallo al arrancar"
+            exit 1
+          }
+      - name: Comprimir carpeta FarmaCruce
+        shell: pwsh
+        run: Compress-Archive -Path "dist\FarmaCruce\*" -DestinationPath "dist\FarmaCruce-Windows.zip" -Force
+      - name: Publicar en GitHub Releases automaticamente
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: FarmaCruce v1.0.0 (Windows y macOS)
+          files: dist/FarmaCruce-Windows.zip
